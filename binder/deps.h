@@ -2,6 +2,9 @@
 
 #include <linux/ipc_namespace.h>
 
+struct vm_area_struct;
+
+int binder_deps_init(void);
 struct ipc_namespace* get_init_ipc_ns_ptr(void);
-void zap_page_range_single(struct vm_area_struct *vma, unsigned long address,
-			    unsigned long size, struct zap_details *details);
+void binder_zap_page_range(struct vm_area_struct *vma, unsigned long address,
+			   unsigned long size);
