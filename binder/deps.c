@@ -3,6 +3,7 @@
 #include <linux/file.h>
 #include <linux/fdtable.h>
 #include <linux/atomic.h>
+#include <linux/init.h>
 #include <linux/ipc_namespace.h>
 #include <linux/mm.h>
 #include <linux/slab.h>
@@ -200,25 +201,50 @@ int task_work_add(struct task_struct *task, struct callback_head *work,
 	return (int)deps_call(task_work_add_ptr, task, work, notify);
 }
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,3,0))
-static void (*zap_page_range_single_ptr)(struct vm_area_struct *, unsigned long, unsigned long, struct zap_details *) = NULL;
-
-void zap_page_range_single(struct vm_area_struct *vma, unsigned long address, unsigned long size, struct zap_details *details)
-{
-	if (!zap_page_range_single_ptr)
-		zap_page_range_single_ptr = kallsyms_lookup_name_wrapper("zap_page_range_single");
-	deps_call(zap_page_range_single_ptr, vma, address, size, details);
-}
+/*
+ * The kernel function that unmaps a range of one VMA: zap_vma_range() from
+ * Linux 7.1, zap_page_range_single() from 6.3 and zap_page_range() before that.
+ * binder_zap_page_range() has a name of its own, so looking up any of these
+ * cannot find this module's wrapper.
+ */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(7,1,0))
+#define ZAP_SYMBOL "zap_vma_range"
+#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(6,3,0))
+#define ZAP_SYMBOL "zap_page_range_single"
 #else
-static void (*zap_page_range_ptr)(struct vm_area_struct *, unsigned long, unsigned long) = NULL;
-
-void zap_page_range(struct vm_area_struct *vma, unsigned long address, unsigned long size)
-{
-	if (!zap_page_range_ptr)
-		zap_page_range_ptr = kallsyms_lookup_name_wrapper("zap_page_range");
-	deps_call(zap_page_range_ptr, vma, address, size);
-}
+#define ZAP_SYMBOL "zap_page_range"
 #endif
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,3,0)) && \
+    (LINUX_VERSION_CODE < KERNEL_VERSION(7,1,0))
+static void (*zap_ptr)(struct vm_area_struct *, unsigned long, unsigned long, struct zap_details *) = NULL;
+#else
+static void (*zap_ptr)(struct vm_area_struct *, unsigned long, unsigned long) = NULL;
+#endif
+
+void binder_zap_page_range(struct vm_area_struct *vma, unsigned long address, unsigned long size)
+{
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,3,0)) && \
+    (LINUX_VERSION_CODE < KERNEL_VERSION(7,1,0))
+	deps_call(zap_ptr, vma, address, size, NULL);
+#else
+	deps_call(zap_ptr, vma, address, size);
+#endif
+}
+
+/*
+ * Resolved at load time: the caller frees the page afterwards, so the call must
+ * not be skipped once binder is running.
+ */
+int __init binder_deps_init(void)
+{
+	zap_ptr = (void *)kallsyms_lookup_name_wrapper(ZAP_SYMBOL);
+	if (!zap_ptr) {
+		pr_err("binder: kernel function " ZAP_SYMBOL " not found\n");
+		return -ENOENT;
+	}
+	return 0;
+}
 
 static void (*put_ipc_ns_ptr)(struct ipc_namespace *ns) = NULL;
 

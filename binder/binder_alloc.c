@@ -1030,11 +1030,7 @@ enum lru_status binder_alloc_free_page(struct list_head *item,
 	if (vma) {
 		trace_binder_unmap_user_start(alloc, index);
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,3,0))
-		zap_page_range_single(vma, page_addr, PAGE_SIZE, NULL);
-#else
-		zap_page_range(vma, page_addr, PAGE_SIZE);
-#endif
+		binder_zap_page_range(vma, page_addr, PAGE_SIZE);
 
 		trace_binder_unmap_user_end(alloc, index);
 	}
